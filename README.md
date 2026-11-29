@@ -83,7 +83,7 @@ on save:
 | Key | Default | Meaning |
 |---|---|---|
 | `command` | `t-` | The tminus binary, if the login shell's `PATH` doesn't have it (e.g. `~/.cargo/bin/t-`) |
-| `name` | | Follow only the timer with this name (`t- -n NAME`); empty follows the newest |
+| `name` | | Follow only the timer with this name (`t- -n NAME`), and start it under this name; empty follows the newest |
 | `step` | `1m` | Time added or taken per scroll notch and per stepper click |
 | `start` | `@pomodoro` | While no timer runs, an icon stays in the bar, and the popup gets a start button; both run `t- <start> --headless`. `""` hides the widget while no timer runs |
 

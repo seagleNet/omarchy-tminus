@@ -121,6 +121,18 @@ function currentWordStart(text) {
   return quote ? -1 : start
 }
 
+// The bar's start words, named after the followed timer unless they name
+// one, so the widget shows the timer it starts.
+function startArgv(start, name) {
+  var argv = words(start)
+  var named = argv.some(function (w) {
+    return w === "-n" || w === "--name" || w.indexOf("--name=") === 0
+  })
+  if (name && argv.length > 0 && !named)
+    argv.push("-n", name)
+  return argv
+}
+
 // The arguments for `COMPLETE=fish t- -- t- <args>`: the words before the
 // one being typed, then that word as it stands (maybe empty). Null inside
 // an open quote.

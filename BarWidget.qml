@@ -126,18 +126,23 @@ BarWidget {
       timerModel.remove(list.length, timerModel.count - list.length)
   }
 
-  // `t- ctl -n NAME <words>`. No shell parses the words: they only land in
-  // bash's positional parameters, and the login shell gives t- the PATH a
-  // terminal would.
+  // `t- <words>`, for every t- the widget runs. No shell parses the words:
+  // they only land in bash's positional parameters, and the login shell gives
+  // t- the PATH a terminal would.
+  function tminus(words) {
+    return ["bash", "-lc", 'exec "$@"', "bash", root.command].concat(words)
+  }
+
+  // `t- ctl -n NAME <words>`.
   function ctlFor(name, words) {
-    var argv = ["bash", "-lc", 'exec "$@"', "bash", root.command, "ctl"]
+    var argv = ["ctl"]
     if (name)
       argv.push("-n", name)
     // A stopped timer leaves the list at once, not when it has quit.
     if (words[0] === "stop" && name)
       root.dropRow(name)
     var p = ctlRunner.createObject(root, {
-      command: argv.concat(words)
+      command: root.tminus(argv.concat(words))
     })
     p.running = true
   }
@@ -191,15 +196,15 @@ BarWidget {
   // looks at the arguments first (and the config, presets, themes, name),
   // so a mistake shows under the start field instead of as a notification;
   // the timer itself is started detached, to outlive the shell.
-  // `fromField`: clear the field once it started.
+  // `fromField`: clear the field once it started; otherwise a failed check
+  // opens the popup to show why.
   property string startError: ""
-  function startWith(args, fromField) {
-    var argv = Logic.words(args)
+  function startWith(argv, fromField) {
     if (argv.length === 0 || checker.running)
       return
     checker.argv = argv
     checker.fromField = fromField
-    checker.command = ["bash", "-lc", 'exec "$@"', "bash", root.command, "--check"].concat(argv, ["--headless"])
+    checker.command = root.tminus(["--check"].concat(argv, ["--headless"]))
     checker.running = true
   }
 
@@ -207,6 +212,8 @@ BarWidget {
     root.startError = ""
     // A timer just started is the one to see, as without a pick.
     root.pinnedName = ""
+    if (!fromField)
+      startCooldown.restart()
     Util.execArgv([root.command].concat(argv, ["--headless"]))
     if (fromField) {
       startField.text = ""
@@ -224,15 +231,26 @@ BarWidget {
       id: checkerErrors
     }
     onExited: function (exitCode) {
-      if (exitCode === 0)
+      if (exitCode === 0) {
         root.started(checker.argv, checker.fromField)
-      else
-        root.startError = Logic.errorLine(checkerErrors.text) || strings.t("popup.startFailed").arg(exitCode)
+        return
+      }
+      root.startError = Logic.errorLine(checkerErrors.text) || strings.t("popup.startFailed").arg(exitCode)
+      // Clicked in the bar: the error is only seen in the popup.
+      if (!checker.fromField)
+        root.popupOpen = true
     }
   }
 
   function start() {
-    root.startWith(root.startArgs, false)
+    if (!startCooldown.running)
+      root.startWith(Logic.startArgv(root.startArgs, root.followName), false)
+  }
+
+  // A new timer takes a moment to show up; a second click meanwhile would start another.
+  Timer {
+    id: startCooldown
+    interval: 2000
   }
 
   // Completion for the start field, from t- itself: clap's dynamic
@@ -271,7 +289,7 @@ BarWidget {
       // picked up when it exits
       return
     var argv = Logic.completionArgs(text)
-    completer.command = ["bash", "-lc", 'COMPLETE=fish exec "$@"', "bash", root.command, "--", "t-"].concat(argv)
+    completer.command = ["env", "COMPLETE=fish"].concat(root.tminus(["--", "t-"].concat(argv)))
     completer.forText = text
     completer.running = true
   }
@@ -331,10 +349,10 @@ BarWidget {
   Process {
     id: follow
     command: {
-      var argv = ["bash", "-lc", 'exec "$@"', "bash", root.command, "ctl"]
+      var argv = ["ctl"]
       if (root.shownName)
         argv.push("-n", root.shownName)
-      return argv.concat(["status", "--follow"])
+      return root.tminus(argv.concat(["status", "--follow"]))
     }
     running: true
     stdout: SplitParser {
@@ -381,7 +399,7 @@ BarWidget {
   Process {
     id: lister
     property int generation: 0
-    command: ["bash", "-lc", 'exec "$@"', "bash", root.command, "ctl", "list", "--json"]
+    command: root.tminus(["ctl", "list", "--json"])
     stdout: StdioCollector {
       onStreamFinished: {
         if (lister.generation === root.listGeneration)
@@ -436,6 +454,7 @@ BarWidget {
   // Two plain color changes; the button's own color transition fades
   // between them (animating the color here would fight that transition).
   property bool alertFlash: false
+  property real wheelAccumulator: 0
   Timer {
     id: alertFlashEnd
     interval: 250
@@ -469,10 +488,13 @@ BarWidget {
       else
         root.ctl(["toggle"])
     }
+    // A wheel notch is one step; a touchpad's small deltas add up to one.
     onWheelMoved: function (delta) {
-      if (!root.running || delta === 0)
+      var wheel = Util.wheelSteps(root.wheelAccumulator, delta)
+      root.wheelAccumulator = wheel.remainder
+      if (!root.running || wheel.steps === 0)
         return
-      root.ctl([delta > 0 ? "add" : "sub", root.step])
+      root.ctl([wheel.steps > 0 ? "add" : "sub", root.step])
     }
   }
 
@@ -565,17 +587,8 @@ BarWidget {
                 required property bool headless
                 required property int pid
 
-                readonly property var timer: ({
-                    name: name,
-                    state: timerState,
-                    clock: clock,
-                    title: title,
-                    segment: segment,
-                    headless: headless,
-                    pid: pid
-                  })
-                readonly property bool shown: timer.name === root.timerName
-                readonly property bool ended: timer.state === "done" || timer.state === "waiting"
+                readonly property bool shown: name === root.timerName
+                readonly property bool ended: timerState === "done" || timerState === "waiting"
 
                 width: timerList.width
                 onHeightChanged: if (height > 0)
@@ -597,7 +610,7 @@ BarWidget {
                   anchors.fill: parent
                   enabled: !timerRow.shown
                   cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-                  onClicked: root.pinnedName = timerRow.timer.name
+                  onClicked: root.pinnedName = timerRow.name
                 }
 
                 // Icon across both lines; clock and title, then the details, which
@@ -621,9 +634,9 @@ BarWidget {
                   Text {
                     id: rowGlyph
                     textFormat: Text.PlainText
-                    text: root.glyphFor(timerRow.timer.state)
-                    color: timerRow.ended || timerRow.timer.state === "alert" ? root.bar.urgent : root.bar.foreground
-                    opacity: timerRow.timer.state === "paused" ? 0.6 : 1
+                    text: root.glyphFor(timerRow.timerState)
+                    color: timerRow.ended || timerRow.timerState === "alert" ? root.bar.urgent : root.bar.foreground
+                    opacity: timerRow.timerState === "paused" ? 0.6 : 1
                     font.family: root.bar.fontFamily
                     font.pixelSize: Style.font.body
                     width: Style.space(12)
@@ -643,7 +656,7 @@ BarWidget {
                     Text {
                       id: rowTitle
                       textFormat: Text.PlainText
-                      text: timerRow.timer.clock + "  " + (timerRow.timer.title || timerRow.timer.name)
+                      text: timerRow.clock + "  " + (timerRow.title || timerRow.name)
                       color: root.bar.foreground
                       font.family: root.bar.fontFamily
                       font.pixelSize: Style.font.bodySmall
@@ -660,10 +673,10 @@ BarWidget {
                       id: rowDetail
                       textFormat: Text.PlainText
                       text: {
-                        var parts = [timerRow.timer.name]
-                        if (timerRow.timer.segment)
-                          parts.push(timerRow.timer.segment)
-                        parts.push(strings.t(timerRow.timer.headless ? "mode.headless" : "mode.window"))
+                        var parts = [timerRow.name]
+                        if (timerRow.segment)
+                          parts.push(timerRow.segment)
+                        parts.push(strings.t(timerRow.headless ? "mode.headless" : "mode.window"))
                         return parts.join(" \u00b7 ")
                       }
                       color: Qt.darker(root.bar.foreground, 1.5)
@@ -698,7 +711,7 @@ BarWidget {
                       tooltipText: strings.t("action.sub").arg(root.step)
                       enabled: !timerRow.ended
                       opacity: enabled ? 1.0 : 0.4
-                      onClicked: root.ctlFor(timerRow.timer.name, ["sub", root.step])
+                      onClicked: root.ctlFor(timerRow.name, ["sub", root.step])
                     }
 
                     Text {
@@ -719,7 +732,7 @@ BarWidget {
                       tooltipText: strings.t("action.add").arg(root.step)
                       enabled: !timerRow.ended
                       opacity: enabled ? 1.0 : 0.4
-                      onClicked: root.ctlFor(timerRow.timer.name, ["add", root.step])
+                      onClicked: root.ctlFor(timerRow.name, ["add", root.step])
                     }
 
                     // A wider gap between the groups: time, playback, window.
@@ -729,14 +742,14 @@ BarWidget {
                     }
 
                     Button {
-                      iconText: timerRow.timer.state === "paused" ? root.iconPlay : root.iconPause
+                      iconText: timerRow.timerState === "paused" ? root.iconPlay : root.iconPause
                       foreground: root.bar.foreground
                       horizontalPadding: root.rowButtonPadding
                       verticalPadding: 0
-                      tooltipText: strings.t(timerRow.timer.state === "paused" ? "action.resume" : "action.pause")
+                      tooltipText: strings.t(timerRow.timerState === "paused" ? "action.resume" : "action.pause")
                       enabled: !timerRow.ended
                       opacity: enabled ? 1.0 : 0.4
-                      onClicked: root.ctlFor(timerRow.timer.name, ["toggle"])
+                      onClicked: root.ctlFor(timerRow.name, ["toggle"])
                     }
 
                     Button {
@@ -746,9 +759,9 @@ BarWidget {
                       verticalPadding: 0
                       tooltipText: strings.t("action.next")
                       // A single timer has no next segment.
-                      enabled: timerRow.timer.segment !== ""
+                      enabled: timerRow.segment !== ""
                       opacity: enabled ? 1.0 : 0.4
-                      onClicked: root.ctlFor(timerRow.timer.name, ["next"])
+                      onClicked: root.ctlFor(timerRow.name, ["next"])
                     }
 
                     // A wider gap between the groups: time, playback, window.
@@ -762,8 +775,8 @@ BarWidget {
                       foreground: root.bar.foreground
                       horizontalPadding: root.rowButtonPadding
                       verticalPadding: 0
-                      tooltipText: strings.t(timerRow.timer.headless ? "action.attach" : "action.focus")
-                      onClicked: root.openWindow(timerRow.timer)
+                      tooltipText: strings.t(timerRow.headless ? "action.attach" : "action.focus")
+                      onClicked: root.openWindow(timerRow)
                     }
 
                     Button {
@@ -772,7 +785,7 @@ BarWidget {
                       horizontalPadding: root.rowButtonPadding
                       verticalPadding: 0
                       tooltipText: strings.t("action.stop")
-                      onClicked: root.ctlFor(timerRow.timer.name, ["stop"])
+                      onClicked: root.ctlFor(timerRow.name, ["stop"])
                     }
                   }
                 }
@@ -800,7 +813,7 @@ BarWidget {
           font.pixelSize: Style.font.bodySmall
 
           function submit() {
-            root.startWith(text, true)
+            root.startWith(Logic.words(text), true)
           }
 
           onTextChanged: {

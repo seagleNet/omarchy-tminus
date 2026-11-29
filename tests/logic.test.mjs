@@ -107,3 +107,11 @@ test("~/ in the command", () => {
   assert.equal(Logic.expandHome("  ", "/home/me"), "t-")
   assert.equal(Logic.expandHome(null, "/home/me"), "t-")
 })
+
+test("the bar's start words name the followed timer", () => {
+  assert.deepEqual(plain(Logic.startArgv("@pomodoro", "")), ["@pomodoro"])
+  assert.deepEqual(plain(Logic.startArgv("@pomodoro", "tea")), ["@pomodoro", "-n", "tea"])
+  assert.deepEqual(plain(Logic.startArgv("5m -n mine", "tea")), ["5m", "-n", "mine"])
+  assert.deepEqual(plain(Logic.startArgv("5m --name=mine", "tea")), ["5m", "--name=mine"])
+  assert.deepEqual(plain(Logic.startArgv("", "tea")), [])
+})
