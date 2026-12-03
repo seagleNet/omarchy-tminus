@@ -126,11 +126,47 @@ BarWidget {
       timerModel.remove(list.length, timerModel.count - list.length)
   }
 
-  // `t- <words>`, for every t- the widget runs. No shell parses the words:
-  // they only land in bash's positional parameters, and the login shell gives
-  // t- the PATH a terminal would.
+  // `t- <words>`, for every t- the widget runs, as argv: no shell parses the
+  // words. t- is found once, on the login shell's PATH (a terminal's), and
+  // run from there; until then, or if it isn't found, through that shell.
   function tminus(words) {
+    if (root.tminusPath)
+      return [root.tminusPath].concat(words)
     return ["bash", "-lc", 'exec "$@"', "bash", root.command].concat(words)
+  }
+
+  // Where the login shell finds t-. Looked up again when following fails, so
+  // t- installed later is found; a running follower keeps a moved t- alive.
+  property string tminusPath: ""
+  function resolve() {
+    if (!resolver.running)
+      resolver.running = true
+  }
+  Process {
+    id: resolver
+    property string forCommand: ""
+    command: ["bash", "-lc", 'command -v -- "$1"', "bash", root.command]
+    running: true
+    onStarted: forCommand = root.command
+    stdout: StdioCollector {
+      id: resolved
+    }
+    onExited: {
+      if (resolver.forCommand !== root.command) {
+        Qt.callLater(root.resolve)
+        return
+      }
+      var path = resolved.text.trim()
+      // Only a file: an alias or function name means nothing outside bash.
+      root.tminusPath = path.charAt(0) === "/" ? path : ""
+      root.restart()
+    }
+  }
+
+  // `t- <words>` for a command that should end by itself: a stalled t-
+  // gives up after a while instead of blocking later calls.
+  function tminusOnce(words) {
+    return ["timeout", "5"].concat(root.tminus(words))
   }
 
   // `t- ctl -n NAME <words>`.
@@ -141,21 +177,30 @@ BarWidget {
     // A stopped timer leaves the list at once, not when it has quit.
     if (words[0] === "stop" && name)
       root.dropRow(name)
-    var p = ctlRunner.createObject(root, {
-      command: root.tminus(argv.concat(words))
-    })
-    p.running = true
+    // Only a stalled t- fills the queue; what comes in meanwhile is dropped.
+    if (root.ctlQueue.length >= 10)
+      return
+    root.ctlQueue.push(root.tminusOnce(argv.concat(words)))
+    root.runCtl()
   }
 
-  // Each command is its own process; the list is read again as soon as one
-  // has done its work, instead of after a guess at how long that takes.
-  Component {
+  // Commands run one at a time, in order: a burst of scroll steps waits its
+  // turn instead of starting a process each.
+  property var ctlQueue: []
+  function runCtl() {
+    if (ctlRunner.running || root.ctlQueue.length === 0)
+      return
+    ctlRunner.command = root.ctlQueue.shift()
+    ctlRunner.running = true
+  }
+
+  // The list is read again as soon as a command has done its work, instead
+  // of after a guess at how long that takes.
+  Process {
     id: ctlRunner
-    Process {
-      onExited: {
-        root.listChanged()
-        destroy()
-      }
+    onExited: {
+      root.listChanged()
+      Qt.callLater(root.runCtl)
     }
   }
 
@@ -174,7 +219,7 @@ BarWidget {
   function openWindow(timer) {
     if (timer.headless) {
       // If attaching fails (an older t-), keep the terminal open to read why.
-      Util.execArgv(["omarchy-launch-tui", "--app-id=org.omarchy.tminus", "bash", "-c", attachScript, "attach", root.command, timer.name])
+      Util.execArgv(["omarchy-launch-tui", "--app-id=org.omarchy.tminus", "bash", "-c", attachScript, "attach", root.tminusPath || root.command, timer.name])
     } else if (timer.pid > 1) {
       // The window belongs to the terminal: walk up from t- to a process
       // Hyprland knows as a client. The pid is a number from t-'s JSON.
@@ -204,7 +249,7 @@ BarWidget {
       return
     checker.argv = argv
     checker.fromField = fromField
-    checker.command = root.tminus(["--check"].concat(argv, ["--headless"]))
+    checker.command = root.tminusOnce(["--check"].concat(argv, ["--headless"]))
     checker.running = true
   }
 
@@ -214,7 +259,9 @@ BarWidget {
     root.pinnedName = ""
     if (!fromField)
       startCooldown.restart()
-    Util.execArgv([root.command].concat(argv, ["--headless"]))
+    // The t- the check approved, in a login shell: the timer runs the user's
+    // hooks and sound player, which need the PATH a terminal would have.
+    Util.execArgv(root.tminus(argv.concat(["--headless"])))
     if (fromField) {
       startField.text = ""
       root.clearSuggestions()
@@ -289,7 +336,7 @@ BarWidget {
       // picked up when it exits
       return
     var argv = Logic.completionArgs(text)
-    completer.command = ["env", "COMPLETE=fish"].concat(root.tminus(["--", "t-"].concat(argv)))
+    completer.command = ["env", "COMPLETE=fish"].concat(root.tminusOnce(["--", "t-"].concat(argv)))
     completer.forText = text
     completer.running = true
   }
@@ -354,7 +401,7 @@ BarWidget {
         argv.push("-n", root.shownName)
       return root.tminus(argv.concat(["status", "--follow"]))
     }
-    running: true
+    // Started once t- has been looked up.
     stdout: SplitParser {
       onRead: function (line) {
         root.update(line)
@@ -376,8 +423,9 @@ BarWidget {
     }
   }
 
-  // Changing the command or the timer to show restarts the follower.
-  onCommandChanged: restart()
+  // Changing the command looks t- up again, which restarts the follower;
+  // so does changing the timer to show.
+  onCommandChanged: resolve()
   onShownNameChanged: restart()
   property bool restarting: false
   function restart() {
@@ -393,13 +441,13 @@ BarWidget {
   Timer {
     id: retry
     interval: 10000
-    onTriggered: follow.running = true
+    onTriggered: root.resolve()
   }
 
   Process {
     id: lister
     property int generation: 0
-    command: root.tminus(["ctl", "list", "--json"])
+    command: root.tminusOnce(["ctl", "list", "--json"])
     stdout: StdioCollector {
       onStreamFinished: {
         if (lister.generation === root.listGeneration)

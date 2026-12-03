@@ -20,7 +20,9 @@ Listed on the
 [Omarchy plugin marketplace](https://plugins.omarchy.org/plugin.html?id=seaglenet.tminus).
 Requires tminus 0.4 or later
 ([install instructions](https://github.com/seagleNet/tminus#install)) on the
-login shell's `PATH`, or the `command` setting pointing to it.
+login shell's `PATH`, or the `command` setting pointing to it. The widget
+looks `t-` up once and runs it from there: after moving it, restart the
+shell.
 
 ## Install
 
