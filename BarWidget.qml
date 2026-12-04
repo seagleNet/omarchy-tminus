@@ -138,16 +138,19 @@ BarWidget {
   // Where the login shell finds t-. Looked up again when following fails, so
   // t- installed later is found; a running follower keeps a moved t- alive.
   property string tminusPath: ""
+  // The command is fixed when the lookup starts: the shell hands the widget
+  // its settings after it is created, so the setting can change meanwhile.
   function resolve() {
-    if (!resolver.running)
-      resolver.running = true
+    if (resolver.running)
+      return
+    resolver.forCommand = root.command
+    resolver.command = ["bash", "-lc", 'command -v -- "$1"', "bash", root.command]
+    resolver.running = true
   }
+  Component.onCompleted: resolve()
   Process {
     id: resolver
     property string forCommand: ""
-    command: ["bash", "-lc", 'command -v -- "$1"', "bash", root.command]
-    running: true
-    onStarted: forCommand = root.command
     stdout: StdioCollector {
       id: resolved
     }
@@ -247,13 +250,16 @@ BarWidget {
   function startWith(argv, fromField) {
     if (argv.length === 0 || checker.running)
       return
-    checker.argv = argv
     checker.fromField = fromField
-    checker.command = root.tminusOnce(["--check"].concat(argv, ["--headless"]))
+    // The t- that is checked is the one launched, even if the setting changes meanwhile.
+    checker.forCommand = root.command
+    var commands = Logic.startCommands(root.tminus([]), argv)
+    checker.launch = commands.launch
+    checker.command = commands.check
     checker.running = true
   }
 
-  function started(argv, fromField) {
+  function started(launch, fromField) {
     root.startError = ""
     // A timer just started is the one to see, as without a pick.
     root.pinnedName = ""
@@ -261,7 +267,7 @@ BarWidget {
       startCooldown.restart()
     // The t- the check approved, in a login shell: the timer runs the user's
     // hooks and sound player, which need the PATH a terminal would have.
-    Util.execArgv(root.tminus(argv.concat(["--headless"])))
+    Util.execArgv(launch)
     if (fromField) {
       startField.text = ""
       root.clearSuggestions()
@@ -272,14 +278,18 @@ BarWidget {
 
   Process {
     id: checker
-    property var argv: []
     property bool fromField: false
+    property string forCommand: ""
+    property var launch: []
     stderr: StdioCollector {
       id: checkerErrors
     }
     onExited: function (exitCode) {
+      // Checked with a command setting that is gone: start nothing.
+      if (checker.forCommand !== root.command)
+        return
       if (exitCode === 0) {
-        root.started(checker.argv, checker.fromField)
+        root.started(checker.launch, checker.fromField)
         return
       }
       root.startError = Logic.errorLine(checkerErrors.text) || strings.t("popup.startFailed").arg(exitCode)
@@ -425,7 +435,12 @@ BarWidget {
 
   // Changing the command looks t- up again, which restarts the follower;
   // so does changing the timer to show.
-  onCommandChanged: resolve()
+  // Forget the old t- at once: until the new one is found, calls go through
+  // the login shell with the new command.
+  onCommandChanged: {
+    root.tminusPath = ""
+    resolve()
+  }
   onShownNameChanged: restart()
   property bool restarting: false
   function restart() {

@@ -115,3 +115,16 @@ test("the bar's start words name the followed timer", () => {
   assert.deepEqual(plain(Logic.startArgv("5m --name=mine", "tea")), ["5m", "--name=mine"])
   assert.deepEqual(plain(Logic.startArgv("", "tea")), [])
 })
+
+test("a start checks and runs the same t-", () => {
+  const tm = ["/usr/bin/t-"]
+  assert.deepEqual(plain(Logic.startCommands(tm, ["5m", "-n", "tea"])), {
+    check: ["timeout", "5", "/usr/bin/t-", "--check", "5m", "-n", "tea", "--headless"],
+    launch: ["/usr/bin/t-", "5m", "-n", "tea", "--headless"]
+  })
+  // Before t- is resolved: both go through the same login shell.
+  const shell = ["bash", "-lc", 'exec "$@"', "bash", "t-"]
+  const { check, launch } = plain(Logic.startCommands(shell, ["5m"]))
+  assert.deepEqual(check.slice(2, 7), shell)
+  assert.deepEqual(launch.slice(0, 5), shell)
+})

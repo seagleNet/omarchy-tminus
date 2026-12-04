@@ -133,6 +133,15 @@ function startArgv(start, name) {
   return argv
 }
 
+// Starting a timer: `t- --check` on the words, then the same t- (`tm`, the
+// argv that runs it) started for real, so the one checked is the one run.
+function startCommands(tm, argv) {
+  return {
+    check: ["timeout", "5"].concat(tm, ["--check"], argv, ["--headless"]),
+    launch: tm.concat(argv, ["--headless"])
+  }
+}
+
 // The arguments for `COMPLETE=fish t- -- t- <args>`: the words before the
 // one being typed, then that word as it stands (maybe empty). Null inside
 // an open quote.
