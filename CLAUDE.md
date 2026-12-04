@@ -57,6 +57,9 @@ marketplace listing is verified for one exact commit. So `master` only moves on
 a release, and stays on the verified commit in between:
 
 - Work on `dev`; merge into `master` only to release.
+- Before that merge, run the `marketplace-prereview` skill (in
+  `~/.claude/skills`) and fix what it finds, so the marketplace reviewer
+  doesn't have to.
 - A release bumps `version` in `manifest.json`, then gets a `vX.Y.Z` tag and a
   GitHub release. If it needs a newer tminus, release tminus first and update
   the README's requirements.
