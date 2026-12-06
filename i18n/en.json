@@ -15,5 +15,6 @@
   "popup.startTyped": "Start this timer (Enter; Tab completes)",
   "action.attach": "Open in a terminal, with its effects",
   "action.focus": "Show its window",
-  "popup.startFailed": "t- --check failed (exit code %1)"
+  "popup.startFailed": "t- --check failed (exit code %1)",
+  "popup.notFound": "%1 is not on the login shell's PATH"
 }

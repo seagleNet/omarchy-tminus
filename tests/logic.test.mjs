@@ -3,6 +3,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
+import { spawnSync } from "node:child_process"
 import vm from "node:vm"
 
 // Load Logic.js as QML does: one shared scope. Its first line is QML's
@@ -117,14 +118,23 @@ test("the bar's start words name the followed timer", () => {
 })
 
 test("a start checks and runs the same t-", () => {
-  const tm = ["/usr/bin/t-"]
-  assert.deepEqual(plain(Logic.startCommands(tm, ["5m", "-n", "tea"])), {
-    check: ["timeout", "5", "/usr/bin/t-", "--check", "5m", "-n", "tea", "--headless"],
-    launch: ["/usr/bin/t-", "5m", "-n", "tea", "--headless"]
-  })
-  // Before t- is resolved: both go through the same login shell.
-  const shell = ["bash", "-lc", 'exec "$@"', "bash", "t-"]
-  const { check, launch } = plain(Logic.startCommands(shell, ["5m"]))
-  assert.deepEqual(check.slice(2, 7), shell)
-  assert.deepEqual(launch.slice(0, 5), shell)
+  const { check, launch } = plain(Logic.startCommands("/usr/bin/t-", ["5m", "-n", "tea"]))
+  assert.deepEqual(check.slice(4), ["/usr/bin/t-", "--check", "5m", "-n", "tea", "--headless"])
+  assert.deepEqual(launch, ["/usr/bin/t-", "5m", "-n", "tea", "--headless"])
+})
+
+test("one-shot calls end and their output is capped", () => {
+  const run = argv => spawnSync(argv[0], argv.slice(1), { encoding: "utf8" })
+  // A deadline, and the output kept to MAX_OUTPUT bytes.
+  let r = run(Logic.once(["sh", "-c", "head -c 100000 /dev/zero; sleep 60"]))
+  assert.equal(r.stdout.length, Logic.MAX_OUTPUT)
+  assert.equal(r.status, 124)
+  // TERM ignored: KILL follows, and the exit code gets through.
+  r = run(Logic.once(["sh", "-c", "trap '' TERM; sleep 60"]))
+  assert.equal(r.status, 137)
+  r = run(Logic.once(["sh", "-c", "echo out; echo oops >&2; exit 3"], true))
+  assert.deepEqual([r.stdout, r.status], ["oops\n", 3])
+  // A follower's long lines are cut, short ones pass whole.
+  r = run(Logic.lineCapped(["sh", "-c", "head -c 70000 /dev/zero | tr '\\0' x; echo; echo ok"]))
+  assert.deepEqual(r.stdout.split("\n").map(l => l.length), [Logic.MAX_OUTPUT, 70000 - Logic.MAX_OUTPUT, 2, 0])
 })

@@ -144,7 +144,7 @@ BarWidget {
     if (resolver.running)
       return
     resolver.forCommand = root.command
-    resolver.command = ["bash", "-lc", 'command -v -- "$1"', "bash", root.command]
+    resolver.command = Logic.once(["bash", "-lc", 'command -v -- "$1"', "bash", root.command])
     resolver.running = true
   }
   Component.onCompleted: resolve()
@@ -169,7 +169,7 @@ BarWidget {
   // `t- <words>` for a command that should end by itself: a stalled t-
   // gives up after a while instead of blocking later calls.
   function tminusOnce(words) {
-    return ["timeout", "5"].concat(root.tminus(words))
+    return Logic.once(root.tminus(words))
   }
 
   // `t- ctl -n NAME <words>`.
@@ -226,14 +226,15 @@ BarWidget {
     } else if (timer.pid > 1) {
       // The window belongs to the terminal: walk up from t- to a process
       // Hyprland knows as a client. The pid is a number from t-'s JSON.
-      Util.execArgv(["bash", "-c", focusScript, "focus", String(timer.pid)])
+      // Bounded like every one-shot call, in case Hyprland's socket stalls.
+      Util.execArgv(["timeout", "-k", "2", "5", "bash", "-c", focusScript, "focus", String(timer.pid)])
     }
     root.close()
   }
 
   readonly property string attachScript: '"$1" ctl -n "$2" attach || read -rsn1 -p "Press a key to close"'
 
-  readonly property string focusScript: 'p=$1; clients=$(hyprctl clients -j | jq -r ".[].pid"); ' + 'while [ "${p:-0}" -gt 1 ]; do ' + 'if grep -qx "$p" <<<"$clients"; then exec hyprctl dispatch focuswindow "pid:$p"; fi; ' + 'p=$(ps -o ppid= -p "$p" | tr -d " "); done'
+  readonly property string focusScript: 'p=$1; clients=$(hyprctl clients -j | jq -r ".[].pid"); ' + 'while [ "${p:-0}" -gt 1 ]; do ' + 'if grep -qx "$p" <<<"$clients"; then hyprctl dispatch "hl.dsp.focus({ window = \\"pid:$p\\" })" >/dev/null 2>&1 || hyprctl dispatch focuswindow "pid:$p"; exit; fi; ' + 'p=$(ps -o ppid= -p "$p" | tr -d " "); done'
 
   // Aimed at the timer on display.
   function ctl(words) {
@@ -250,10 +251,17 @@ BarWidget {
   function startWith(argv, fromField) {
     if (argv.length === 0 || checker.running)
       return
+    // Checked and launched from one resolved t-: two login shells could find two.
+    if (!root.tminusPath) {
+      root.startError = strings.t("popup.notFound").arg(root.command)
+      if (!fromField)
+        root.popupOpen = true
+      return
+    }
     checker.fromField = fromField
     // The t- that is checked is the one launched, even if the setting changes meanwhile.
     checker.forCommand = root.command
-    var commands = Logic.startCommands(root.tminus([]), argv)
+    var commands = Logic.startCommands(root.tminusPath, argv)
     checker.launch = commands.launch
     checker.command = commands.check
     checker.running = true
@@ -281,7 +289,8 @@ BarWidget {
     property bool fromField: false
     property string forCommand: ""
     property var launch: []
-    stderr: StdioCollector {
+    // t-'s stderr, passed on capped by Logic.once.
+    stdout: StdioCollector {
       id: checkerErrors
     }
     onExited: function (exitCode) {
@@ -409,7 +418,7 @@ BarWidget {
       var argv = ["ctl"]
       if (root.shownName)
         argv.push("-n", root.shownName)
-      return root.tminus(argv.concat(["status", "--follow"]))
+      return Logic.lineCapped(root.tminus(argv.concat(["status", "--follow"])))
     }
     // Started once t- has been looked up.
     stdout: SplitParser {
@@ -465,7 +474,8 @@ BarWidget {
     command: root.tminusOnce(["ctl", "list", "--json"])
     stdout: StdioCollector {
       onStreamFinished: {
-        if (lister.generation === root.listGeneration)
+        // Not after the popup closed: that cleared the rows.
+        if (lister.generation === root.listGeneration && root.popupOpen)
           root.updateList(text)
       }
     }

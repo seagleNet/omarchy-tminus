@@ -10,6 +10,8 @@ var MAX_TOOLTIP = 600
 var MAX_TIMERS = 20
 var MAX_SUGGESTIONS = 8
 var MAX_ERROR = 300
+// Bytes kept from one call's output, and from one line of a follower's.
+var MAX_OUTPUT = 65536
 
 function isPlainObject(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value)
@@ -133,12 +135,27 @@ function startArgv(start, name) {
   return argv
 }
 
-// Starting a timer: `t- --check` on the words, then the same t- (`tm`, the
-// argv that runs it) started for real, so the one checked is the one run.
-function startCommands(tm, argv) {
+// `argv` for a call that should end by itself: TERM after 5 s and KILL 2 s
+// later (timeout signals its whole process group, so children go too), and
+// only the first MAX_OUTPUT bytes of stdout read, or of stderr with `errors`.
+// The script is fixed; argv reaches it only as "$@".
+function once(argv, errors) {
+  var keep = errors ? '2>&1 >/dev/null ' : ''
+  return ["bash", "-c", 'set -o pipefail; timeout -k 2 5 "$@" ' + keep + '| head -c ' + MAX_OUTPUT, "once"].concat(argv)
+}
+
+// `argv` for a follower, which never ends: its lines are cut every
+// MAX_OUTPUT bytes. `exec` keeps argv the process that is stopped.
+function lineCapped(argv) {
+  return ["bash", "-c", 'exec "$@" > >(exec stdbuf -oL fold -b -w ' + MAX_OUTPUT + ')', "follow"].concat(argv)
+}
+
+// Starting a timer: `t- --check` on the words, then the same resolved t-
+// (`path`) started for real, so the one checked is the one run.
+function startCommands(path, argv) {
   return {
-    check: ["timeout", "5"].concat(tm, ["--check"], argv, ["--headless"]),
-    launch: tm.concat(argv, ["--headless"])
+    check: once([path, "--check"].concat(argv, ["--headless"]), true),
+    launch: [path].concat(argv, ["--headless"])
   }
 }
 
