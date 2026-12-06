@@ -227,7 +227,7 @@ BarWidget {
       // The window belongs to the terminal: walk up from t- to a process
       // Hyprland knows as a client. The pid is a number from t-'s JSON.
       // Bounded like every one-shot call, in case Hyprland's socket stalls.
-      Util.execArgv(["timeout", "-k", "2", "5", "bash", "-c", focusScript, "focus", String(timer.pid)])
+      Util.execArgv(["timeout", "-s", "KILL", "5", "bash", "-c", focusScript, "focus", String(timer.pid)])
     }
     root.close()
   }

@@ -119,7 +119,7 @@ test("the bar's start words name the followed timer", () => {
 
 test("a start checks and runs the same t-", () => {
   const { check, launch } = plain(Logic.startCommands("/usr/bin/t-", ["5m", "-n", "tea"]))
-  assert.deepEqual(check.slice(4), ["/usr/bin/t-", "--check", "5m", "-n", "tea", "--headless"])
+  assert.deepEqual(check.slice(5), ["/usr/bin/t-", "--check", "5m", "-n", "tea", "--headless"])
   assert.deepEqual(launch, ["/usr/bin/t-", "5m", "-n", "tea", "--headless"])
 })
 
@@ -128,10 +128,16 @@ test("one-shot calls end and their output is capped", () => {
   // A deadline, and the output kept to MAX_OUTPUT bytes.
   let r = run(Logic.once(["sh", "-c", "head -c 100000 /dev/zero; sleep 60"]))
   assert.equal(r.stdout.length, Logic.MAX_OUTPUT)
-  assert.equal(r.status, 124)
-  // TERM ignored: KILL follows, and the exit code gets through.
+  assert.equal(r.status, 137)
+  // TERM ignored: KILL stops it all the same.
   r = run(Logic.once(["sh", "-c", "trap '' TERM; sleep 60"]))
   assert.equal(r.status, 137)
+  // The producer exits, a child keeps its stdout: the reader is stopped too,
+  // and what the call printed is dropped with it.
+  const t0 = Date.now()
+  r = run(Logic.once(["sh", "-c", "sleep 60 & echo hi"]))
+  assert.deepEqual([r.stdout, r.status], ["", 137])
+  assert.ok(Date.now() - t0 < 10000)
   r = run(Logic.once(["sh", "-c", "echo out; echo oops >&2; exit 3"], true))
   assert.deepEqual([r.stdout, r.status], ["oops\n", 3])
   // A follower's long lines are cut, short ones pass whole.

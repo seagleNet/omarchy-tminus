@@ -135,13 +135,16 @@ function startArgv(start, name) {
   return argv
 }
 
-// `argv` for a call that should end by itself: TERM after 5 s and KILL 2 s
-// later (timeout signals its whole process group, so children go too), and
-// only the first MAX_OUTPUT bytes of stdout read, or of stderr with `errors`.
-// The script is fixed; argv reaches it only as "$@".
+// `argv` for a call that should end by itself: only the first MAX_OUTPUT
+// bytes of stdout read, or of stderr with `errors`, and after 5 s KILL for
+// timeout's whole process group. The deadline wraps the pipeline, reader
+// included, so a child left holding the pipe after argv exited, or one that
+// ignores TERM, is stopped too. The outer bash outlives that KILL to report
+// it as exit code 137. The scripts are fixed; argv reaches them only as "$@".
 function once(argv, errors) {
   var keep = errors ? '2>&1 >/dev/null ' : ''
-  return ["bash", "-c", 'set -o pipefail; timeout -k 2 5 "$@" ' + keep + '| head -c ' + MAX_OUTPUT, "once"].concat(argv)
+  var pipeline = 'set -o pipefail; "$@" ' + keep + '| head -c ' + MAX_OUTPUT
+  return ["bash", "-c", 'p=$1; shift; timeout -s KILL 5 bash -c "$p" once "$@"; exit', "once", pipeline].concat(argv)
 }
 
 // `argv` for a follower, which never ends: its lines are cut every
